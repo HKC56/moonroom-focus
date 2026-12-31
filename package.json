@@ -1,0 +1,1 @@
+{"name":"moonroom-focus","version":"1.0.0","description":"A cozy, local-first pixel focus studio.","type":"module","private":true,"scripts":{"build":"node build.mjs","test":"node --test tests/*.test.mjs","start":"node serve.mjs"},"engines":{"node":">=20"}}

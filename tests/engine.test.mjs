@@ -1,0 +1,28 @@
+import test from 'node:test';import assert from 'node:assert/strict';
+import {defaults,parseState,start,pause,setMode,setDuration,tick,secondsLeft,addTask,toggleTask,removeTask,selectTask,toggleDecor,stats,formatTime,localDay} from '../src/engine.js';
+test('default state is 25/5 and empty',()=>{const s=defaults();assert.equal(s.timer.remaining,1500);assert.equal(s.breakMinutes,5);assert.equal(s.sessions.length,0);});
+test('corrupt JSON restores default',()=>assert.deepEqual(parseState('{oops'),defaults()));
+test('unrecognized schema restores default',()=>assert.deepEqual(parseState({version:2}),defaults()));
+test('parses storage and normalizes invalid values',()=>{const s=parseState({version:1,focusMinutes:900,breakMinutes:-2,theme:'oops',equipped:['cat']});assert.equal(s.focusMinutes,90);assert.equal(s.breakMinutes,1);assert.equal(s.theme,'night');assert.deepEqual(s.equipped,[]);});
+test('timestamps ensure catchup on delayed tabs',()=>{const s=start(defaults(),1000);assert.equal(secondsLeft(s.timer,61000),1440);});
+test('rounds up fractional seconds',()=>{const s=start(defaults(),1000);assert.equal(secondsLeft(s.timer,1500500),1);});
+test('pause preserves remaining time',()=>{const s=pause(start(defaults(),1000),61000);assert.equal(s.timer.status,'paused');assert.equal(s.timer.endsAt,null);assert.equal(s.timer.remaining,1440);});
+test('paused timer resumes with correct endpoint',()=>{const s=start(pause(start(defaults(),1000),61000),1000000);assert.equal(s.timer.endsAt,2440000);});
+test('focus completion records session and becomes idle break',()=>{const s=tick(start(defaults(),1000),1501000);assert.equal(s.sessions.length,1);assert.equal(s.sessions[0].minutes,25);assert.equal(s.timer.mode,'break');assert.equal(s.timer.status,'idle');});
+test('completion cannot double count',()=>{let s=tick(start(defaults(),1000),1501000);assert.equal(tick(s,2000000).sessions.length,1);});
+test('break never counts as focus',()=>{let s=tick(start(setMode(defaults(),'break'),0),300000);assert.equal(s.sessions.length,0);assert.equal(s.timer.mode,'focus');});
+test('pause at expiry settles session',()=>{let s=pause(start(defaults(),0),1500000);assert.equal(s.sessions.length,1);});
+test('reset discards unfinished timer, not sessions',()=>{let s=setMode(start(defaults(),0),'focus');assert.equal(s.timer.status,'idle');assert.equal(s.sessions.length,0);});
+test('duration validates and changes default timer',()=>{let s=setDuration(defaults(),12,3);assert.equal(s.timer.remaining,720);assert.equal(setMode(s,'break').timer.remaining,180);assert.throws(()=>setDuration(s,0,5));assert.throws(()=>setDuration(start(s,0),12,3));});
+test('adds trimmed task, rejects whitespace, duplicate ID',()=>{let s=addTask(defaults(),'  Study  ','a');assert.equal(s.tasks[0].text,'Study');assert.throws(()=>addTask(s,' ','b'));assert.throws(()=>addTask(s,'Work','a'));});
+test('selecting and completing task clears timer target',()=>{let s=selectTask(addTask(defaults(),'Study','a'),'a');assert.equal(s.selectedTask,'a');s=toggleTask(s,'a');assert.equal(s.selectedTask,null);assert.equal(s.tasks[0].done,true);});
+test('session records selected task text',()=>{let s=selectTask(addTask(defaults(),'Study','a'),'a');s=tick(start(s,0),1500000);assert.equal(s.sessions[0].task,'Study');});
+test('removal clears selected task',()=>{let s=selectTask(addTask(defaults(),'Study','a'),'a');s=removeTask(s,'a');assert.equal(s.tasks.length,0);assert.equal(s.selectedTask,null);});
+test('decor is locked until threshold',()=>{let s=toggleDecor(defaults(),'fern');assert.equal(s.equipped.length,0);s=tick(start(s,0),1500000);assert.deepEqual(toggleDecor(s,'fern').equipped,['fern']);assert.deepEqual(toggleDecor(toggleDecor(s,'fern'),'fern').equipped,[]);});
+test('stats show zeroes initially',()=>{let s=stats(defaults());assert.equal(s.totalSessions,0);assert.equal(s.todayMinutes,0);assert.equal(s.week.length,7);assert.equal(s.streak,0);});
+test('stats report actual minutes and streak across days',()=>{let now=new Date(2026,11,31,12).getTime();let prev=new Date(2026,11,30,12).getTime();let s={...defaults(),sessions:[{id:'a',at:now,minutes:25,task:''},{id:'b',at:prev,minutes:25,task:''}]};let a=stats(s,now);assert.equal(a.totalMinutes,50);assert.equal(a.todayMinutes,25);assert.equal(a.streak,2);assert.equal(a.week.at(-1).day,localDay(now));});
+test('storage roundtrip persists running timestamps',()=>{let s=start(addTask(defaults(),'Work','a'),1000);assert.deepEqual(parseState(JSON.stringify(s)),s);});
+test('storage sanitizes malformed session values',()=>{let s=parseState({...defaults(),sessions:[{id:'a',at:0,minutes:1000},{id:'b',at:1,minutes:25,task:'Work'}]});assert.equal(s.sessions.length,1);});
+test('formats time without rounding problems',()=>assert.equal(formatTime(65),'01:05'));
+
+test('old journals default to animation enabled while paused motion persists',()=>{const old=defaults();delete old.motion;assert.equal(parseState(old).motion,true);assert.equal(parseState({...defaults(),motion:false}).motion,false);});
